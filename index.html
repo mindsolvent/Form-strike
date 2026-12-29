@@ -17,6 +17,8 @@ video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 button{border:0;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:700;background:#333c;color:#fff}
 button.on{background:#0a84ff}
 #fire{width:100%;background:#ff9500;font-size:22px;padding:20px}
+input{font-size:20px;padding:12px;border-radius:10px;border:0;text-align:center}
+#again{display:none;width:100%;background:#34c759}
 #msg{position:fixed;top:30%;width:100%;text-align:center;font-size:28px;font-weight:800;text-shadow:0 2px 6px #000}
 #start{position:fixed;inset:0;background:#111;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:24px;text-align:center}
 </style>
@@ -26,10 +28,12 @@ button.on{background:#0a84ff}
 <div id="cross"></div>
 <div id="msg"></div>
 <div class="bar" id="top"><span id="hp"></span><span id="ammo"></span></div>
-<div class="bar" id="bottom"><button id="fire">FIRE</button></div>
+<div class="bar" id="bottom"><button id="again">Play again</button><button id="fire">FIRE</button></div>
 <div id="start">
   <h1>Foam Strike</h1>
-  <p>Practice mode. Play in a safe open area, away from roads and stairs.</p>
+  <p>1v1. Play in a safe open area, away from roads and stairs.</p>
+  <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
+  <div><button class="pick on" data-p="red">I am Red</button> <button class="pick" data-p="blue">I am Blue</button></div>
   <button id="go">Start</button>
   <p id="status"></p>
 </div>
@@ -44,10 +48,10 @@ const weapons = {
   Sniper:  {ammo:3,  damage:60, delay:1500, reload:3000},
   Shotgun: {ammo:5,  damage:35, delay:900,  reload:2500}
 };
-let gun = "Pistol", ammo = 8, enemy = 100, last = 0, reloading = false, timer, target = null, detector;
+let gun = "Pistol", ammo = 8, enemy = 100, mine = 100, me = "red", match, last = 0, reloading = false, timer, target = null, detector;
 
 function hud(){
-  $("hp").textContent = "Target HP: " + enemy;
+  $("hp").textContent = "You: " + mine + " | Enemy: " + enemy;
   $("ammo").textContent = gun + " " + (reloading ? "reloading..." : ammo + "/" + weapons[gun].ammo);
 }
 function say(text){
@@ -66,24 +70,51 @@ for (const name in weapons){
   b.className = name === gun ? "on" : "";
   b.onclick = () => {
     clearTimeout(timer); reloading = false; gun = name; ammo = weapons[name].ammo;
-    document.querySelectorAll("#bottom button").forEach(x => x.classList.toggle("on", x === b));
+    document.querySelectorAll("#bottom button:not(#again):not(#fire)").forEach(x => x.classList.toggle("on", x === b));
     hud();
   };
   $("bottom").appendChild(b);
 }
 $("fire").onclick = () => {
   const w = weapons[gun], now = performance.now();
-  if (reloading || now - last < w.delay) return;
+  if (mine <= 0 || enemy <= 0 || reloading || now - last < w.delay) return;
   last = now; ammo--;
   navigator.vibrate?.(40);
   if (target){
     const dmg = target.head ? w.damage * 2 : w.damage;
-    enemy = Math.max(0, enemy - dmg);
+    match.hit(dmg);
     say((target.head ? "HEADSHOT -" : "HIT -") + dmg);
-    if (!enemy){ say("ELIMINATED!"); enemy = 100; }
   } else say("Miss");
   if (!ammo) reload(); else hud();
 };
+
+document.querySelectorAll(".pick").forEach(b => b.onclick = () => {
+  me = b.dataset.p;
+  document.querySelectorAll(".pick").forEach(x => x.classList.toggle("on", x === b));
+});
+
+async function connect(room){
+  const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
+  const {initializeApp} = await import(SDK + "firebase-app.js");
+  const {getDatabase, ref, onValue, set, runTransaction} = await import(SDK + "firebase-database.js");
+  const db = getDatabase(initializeApp({databaseURL:"https://form-strike-4f3e6-default-rtdb.asia-southeast1.firebasedatabase.app"}));
+  const hp = ref(db, "rooms/" + room + "/hp"), other = me === "red" ? "blue" : "red";
+  onValue(hp, snap => {
+    const v = snap.val() || {}, before = mine;
+    mine = v[me] ?? 100; enemy = v[other] ?? 100;
+    if (mine < before){ navigator.vibrate?.(300); say("YOU'RE HIT!"); }
+    const over = mine <= 0 || enemy <= 0;
+    if (over){ clearTimeout(say.t); $("msg").textContent = mine <= 0 ? "YOU LOSE" : "YOU WIN!"; }
+    else if ($("msg").textContent.startsWith("YOU WIN") || $("msg").textContent === "YOU LOSE") $("msg").textContent = "";
+    $("again").style.display = over ? "block" : "none";
+    hud();
+  }, e => say("Database error: " + e.message));
+  return {
+    hit: dmg => runTransaction(ref(db, "rooms/" + room + "/hp/" + other), h => Math.max(0, (h ?? 100) - dmg)),
+    reset: () => set(hp, {red:100, blue:100})
+  };
+}
+$("again").onclick = () => { clearTimeout(timer); reloading = false; ammo = weapons[gun].ammo; match.reset(); };
 
 // The crosshair is the screen centre, which is also the video centre (object-fit: cover)
 function loop(){
@@ -105,6 +136,8 @@ function loop(){
 }
 
 $("go").onclick = async () => {
+  const room = $("room").value.trim().replace(/[^a-z0-9]/gi, "");
+  if (!room){ $("status").textContent = "Enter a room code"; return; }
   $("go").disabled = true;
   $("status").textContent = "Loading camera and AI...";
   try {
@@ -117,6 +150,8 @@ $("go").onclick = async () => {
       baseOptions:{modelAssetPath:MODEL},
       runningMode:"VIDEO", categoryAllowlist:["person"], scoreThreshold:0.45
     });
+    match = await connect(room);
+    await match.reset();
     $("start").style.display = "none";
     hud(); loop();
   } catch (e) {
