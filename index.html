@@ -19,28 +19,33 @@ button.on{background:#0a84ff}
 #fire{width:100%;background:#ff9500;font-size:22px;padding:20px}
 input{font-size:20px;padding:12px;border-radius:10px;border:0;text-align:center}
 #again{display:none;width:100%;background:#34c759}
+#blood{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,#f003 30%,#e00d 100%)}
+#boxes{position:fixed;inset:0;pointer-events:none}
+#seen{position:fixed;top:44px;width:100%;text-align:center;text-shadow:0 1px 4px #000}
 #msg{position:fixed;top:30%;width:100%;text-align:center;font-size:28px;font-weight:800;text-shadow:0 2px 6px #000}
 #start{position:fixed;inset:0;background:#111;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:24px;text-align:center}
 </style>
 </head>
 <body>
 <video id="cam" playsinline muted></video>
+<canvas id="boxes"></canvas>
+<div id="seen"></div>
 <div id="cross"></div>
+<div id="blood"></div>
 <div id="msg"></div>
 <div class="bar" id="top"><span id="hp"></span><span id="ammo"></span></div>
 <div class="bar" id="bottom"><button id="again">Play again</button><button id="fire">FIRE</button></div>
 <div id="start">
-  <h1>Foam Strike</h1>
+  <h1>Foam Strike v5</h1>
   <p>1v1. Play in a safe open area, away from roads and stairs.</p>
   <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
-  <div><button class="pick on" data-p="red">I am Red</button> <button class="pick" data-p="blue">I am Blue</button></div>
   <button id="go">Start</button>
   <p id="status"></p>
 </div>
 <script type="module">
 const $ = id => document.getElementById(id);
 const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
-const MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite";
 
 const weapons = {
   Pistol:  {ammo:8,  damage:15, delay:400,  reload:1200},
@@ -51,7 +56,7 @@ const weapons = {
 let gun = "Pistol", ammo = 8, enemy = 100, mine = 100, me = "red", match, last = 0, reloading = false, timer, target = null, detector;
 
 function hud(){
-  $("hp").textContent = "You: " + mine + " | Enemy: " + enemy;
+  $("hp").textContent = me.toUpperCase() + ": " + mine + " | Enemy: " + enemy;
   $("ammo").textContent = gun + " " + (reloading ? "reloading..." : ammo + "/" + weapons[gun].ammo);
 }
 function say(text){
@@ -79,7 +84,7 @@ $("fire").onclick = () => {
   const w = weapons[gun], now = performance.now();
   if (mine <= 0 || enemy <= 0 || reloading || now - last < w.delay) return;
   last = now; ammo--;
-  navigator.vibrate?.(40);
+  navigator.vibrate?.(100);
   if (target){
     const dmg = target.head ? w.damage * 2 : w.damage;
     match.hit(dmg);
@@ -88,21 +93,28 @@ $("fire").onclick = () => {
   if (!ammo) reload(); else hud();
 };
 
-document.querySelectorAll(".pick").forEach(b => b.onclick = () => {
-  me = b.dataset.p;
-  document.querySelectorAll(".pick").forEach(x => x.classList.toggle("on", x === b));
-});
-
 async function connect(room){
   const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
   const {initializeApp} = await import(SDK + "firebase-app.js");
-  const {getDatabase, ref, onValue, set, runTransaction} = await import(SDK + "firebase-database.js");
+  const {getDatabase, ref, onValue, set, runTransaction, onDisconnect} = await import(SDK + "firebase-database.js");
   const db = getDatabase(initializeApp({databaseURL:"https://form-strike-4f3e6-default-rtdb.asia-southeast1.firebasedatabase.app"}));
+  // Take the first free colour; it is freed again when this phone disconnects
+  const id = Math.random().toString(36).slice(2);
+  const slot = c => ref(db, "rooms/" + room + "/players/" + c);
+  const claim = async c => {
+    const res = await runTransaction(slot(c), cur => cur && cur !== id ? undefined : id, {applyLocally:false});
+    if (res.committed) await onDisconnect(slot(c)).remove();
+    return res.committed;
+  };
+  if (await claim("red")) me = "red";
+  else if (await claim("blue")) me = "blue";
+  else throw new Error("Room is full. Try another code.");
+  onValue(ref(db, ".info/connected"), s => { if (s.val()) claim(me); });
   const hp = ref(db, "rooms/" + room + "/hp"), other = me === "red" ? "blue" : "red";
   onValue(hp, snap => {
     const v = snap.val() || {}, before = mine;
     mine = v[me] ?? 100; enemy = v[other] ?? 100;
-    if (mine < before){ navigator.vibrate?.(300); say("YOU'RE HIT!"); }
+    if (mine < before){ navigator.vibrate?.([200,80,200]); $("blood").animate([{opacity:1},{opacity:0}], 700); }
     const over = mine <= 0 || enemy <= 0;
     if (over){ clearTimeout(say.t); $("msg").textContent = mine <= 0 ? "YOU LOSE" : "YOU WIN!"; }
     else if ($("msg").textContent.startsWith("YOU WIN") || $("msg").textContent === "YOU LOSE") $("msg").textContent = "";
@@ -122,8 +134,18 @@ function loop(){
   if (v.readyState >= 2){
     const cx = v.videoWidth / 2, cy = v.videoHeight / 2;
     target = null;
-    for (const d of detector.detectForVideo(v, performance.now()).detections){
+    let found = [];
+    try { found = detector.detectForVideo(v, performance.now()).detections; }
+    catch (e) { $("seen").textContent = "AI error: " + e.message; requestAnimationFrame(loop); return; }
+    const c = $("boxes"), g = c.getContext("2d");
+    c.width = innerWidth; c.height = innerHeight;
+    const k = Math.max(c.width / v.videoWidth, c.height / v.videoHeight);
+    const ox = (c.width - v.videoWidth * k) / 2, oy = (c.height - v.videoHeight * k) / 2;
+    g.strokeStyle = "#0f0"; g.lineWidth = 3;
+    $("seen").textContent = found.length ? "Person detected" : "No person detected";
+    for (const d of found){
       const b = d.boundingBox;
+      g.strokeRect(ox + b.originX * k, oy + b.originY * k, b.width * k, b.height * k);
       if (cx >= b.originX && cx <= b.originX + b.width && cy >= b.originY && cy <= b.originY + b.height){
         // Rough head zone: top 18% of the person box, middle half
         const head = cy < b.originY + b.height * 0.18 && Math.abs(cx - (b.originX + b.width / 2)) < b.width * 0.25;
@@ -141,14 +163,14 @@ $("go").onclick = async () => {
   $("go").disabled = true;
   $("status").textContent = "Loading camera and AI...";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}, height:{ideal:720}}});
     $("cam").srcObject = stream;
     await $("cam").play();
     const {FilesetResolver, ObjectDetector} = await import(CDN + "/vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(CDN + "/wasm");
     detector = await ObjectDetector.createFromOptions(files, {
       baseOptions:{modelAssetPath:MODEL},
-      runningMode:"VIDEO", categoryAllowlist:["person"], scoreThreshold:0.45
+      runningMode:"VIDEO", categoryAllowlist:["person"], scoreThreshold:0.3
     });
     match = await connect(room);
     await match.reset();
