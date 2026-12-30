@@ -11,19 +11,28 @@ video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #cross{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border:3px solid #fff;border-radius:50%}
 #cross::after{content:"";position:absolute;left:16px;top:16px;width:6px;height:6px;border-radius:50%;background:#fff}
 #cross.lock{border-color:#ff3b30}
-.bar{position:fixed;left:0;right:0;display:flex;gap:8px;padding:12px;justify-content:space-between}
-#top{top:0;font-weight:700;text-shadow:0 1px 4px #000}
-#bottom{bottom:0;flex-wrap:wrap;justify-content:center}
-button{border:0;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:700;background:#333c;color:#fff}
+button{border:0;border-radius:12px;padding:10px 14px;font-size:15px;font-weight:700;background:#333c;color:#fff;touch-action:none}
 button.on{background:#0a84ff}
-#fire{width:100%;background:#ff9500;font-size:22px;padding:20px}
+.hp{position:fixed;top:10px;width:36%;font-weight:700;font-size:13px;text-shadow:0 1px 4px #000}
+.hp div{height:14px;margin-top:4px;background:#0008;border:2px solid #fff;border-radius:8px;overflow:hidden}
+.hp i{display:block;height:100%;width:100%;transition:width .3s}
+#mine{left:14px}#mine i{background:#34c759}
+#theirs{right:14px;text-align:right}#theirs i{background:#ff3b30;margin-left:auto}
+#guns{position:fixed;left:14px;bottom:14px;display:flex;gap:8px}
+#ammo{position:fixed;right:14px;bottom:128px;font-weight:800;text-shadow:0 1px 4px #000}
+#fire{position:fixed;right:22px;bottom:16px;width:104px;height:104px;border-radius:50%;background:#ff9500;font-size:22px}
+#fire.wait{opacity:.35}
+#zoom{display:none;position:fixed;right:140px;bottom:30px;width:72px;height:72px;border-radius:50%}
+#again{display:none;position:fixed;left:50%;top:62%;transform:translateX(-50%);background:#34c759;z-index:2}
+#rotate{display:none;position:fixed;inset:0;z-index:9;background:#111;align-items:center;justify-content:center;font-size:24px;font-weight:800;text-align:center;padding:24px}
+@media (orientation:portrait){body.playing #rotate{display:flex}}
+#cam.zoomed,#boxes.zoomed{transform:scale(2.5)}
 input{font-size:20px;padding:12px;border-radius:10px;border:0;text-align:center}
-#again{display:none;width:100%;background:#34c759}
 #blood{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,#f003 30%,#e00d 100%)}
 #boxes{position:fixed;inset:0;pointer-events:none}
-#seen{position:fixed;top:44px;width:100%;text-align:center;text-shadow:0 1px 4px #000}
-#msg{position:fixed;top:30%;width:100%;text-align:center;font-size:28px;font-weight:800;text-shadow:0 2px 6px #000}
-#start{position:fixed;inset:0;background:#111;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:24px;text-align:center}
+#seen{position:fixed;top:44px;pointer-events:none;width:100%;text-align:center;text-shadow:0 1px 4px #000}
+#msg{position:fixed;top:28%;pointer-events:none;width:100%;text-align:center;font-size:28px;font-weight:800;text-shadow:0 2px 6px #000}
+#start{z-index:10;overflow:auto;position:fixed;inset:0;background:#111;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:safe center;padding:14px;text-align:center}
 </style>
 </head>
 <body>
@@ -33,10 +42,16 @@ input{font-size:20px;padding:12px;border-radius:10px;border:0;text-align:center}
 <div id="cross"></div>
 <div id="blood"></div>
 <div id="msg"></div>
-<div class="bar" id="top"><span id="hp"></span><span id="ammo"></span></div>
-<div class="bar" id="bottom"><button id="again">Play again</button><button id="fire">FIRE</button></div>
+<div class="hp" id="mine"><span>YOU</span><div><i></i></div></div>
+<div class="hp" id="theirs"><span>ENEMY</span><div><i></i></div></div>
+<div id="ammo"></div>
+<div id="guns"></div>
+<button id="zoom">ZOOM</button>
+<button id="fire">FIRE</button>
+<button id="again">Play again</button>
+<div id="rotate">Turn your phone sideways</div>
 <div id="start">
-  <h1>Foam Strike v8</h1>
+  <h1>Foam Strike v9</h1>
   <p>1v1. Play in a safe open area, away from roads and stairs.</p>
   <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
   <button id="go">Start</button>
@@ -48,50 +63,74 @@ const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 
 const weapons = {
-  Pistol:  {ammo:8,  damage:15, delay:400,  reload:1200},
-  Rapid:   {ammo:30, damage:6,  delay:120,  reload:2200},
-  Sniper:  {ammo:3,  damage:60, delay:1500, reload:3000},
-  Shotgun: {ammo:5,  damage:35, delay:900,  reload:2500}
+  Pistol:  {ammo:8,  damage:15, delay:700,  reload:2000},
+  Rapid:   {ammo:30, damage:5,  delay:130,  reload:3000},
+  Sniper:  {ammo:3,  damage:60, delay:2500, reload:15000},
+  Shotgun: {ammo:5,  damage:45, delay:1300, reload:4000}
 };
-let gun = "Pistol", ammo = 8, enemy = 100, mine = 100, me = "red", match, last = 0, reloading = false, timer, target = null, detector;
+// Each gun keeps its own ammo and timers, so switching guns cannot skip a reload
+const state = {};
+for (const n in weapons) state[n] = {ammo:weapons[n].ammo, next:0, until:0};
+let gun = "Pistol", enemy = 100, mine = 100, me = "red", match, target = null, detector, held;
 
 function hud(){
-  $("hp").textContent = me.toUpperCase() + ": " + mine + " | Enemy: " + enemy;
-  $("ammo").textContent = gun + " " + (reloading ? "reloading..." : ammo + "/" + weapons[gun].ammo);
+  const st = state[gun], now = performance.now(), wait = Math.max(st.until, st.next) - now;
+  $("mine").querySelector("span").textContent = "YOU (" + me.toUpperCase() + ")";
+  $("mine").querySelector("i").style.width = mine + "%";
+  $("theirs").querySelector("i").style.width = enemy + "%";
+  $("ammo").textContent = now < st.until ? "Reloading " + Math.ceil((st.until - now) / 1000) + "s" : st.ammo + " / " + weapons[gun].ammo;
+  $("fire").classList.toggle("wait", wait > 0);
 }
+setInterval(hud, 100);
 function say(text){
   $("msg").textContent = text;
   clearTimeout(say.t);
   say.t = setTimeout(() => $("msg").textContent = "", 700);
 }
-function reload(){
-  if (reloading) return;
-  reloading = true; hud();
-  timer = setTimeout(() => { reloading = false; ammo = weapons[gun].ammo; hud(); }, weapons[gun].reload);
+function sound(){
+  const a = sound.a; if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
+  const [freq, len] = {Pistol:[320,.12], Rapid:[500,.06], Sniper:[180,.4], Shotgun:[110,.3]}[gun];
+  o.type = "sawtooth";
+  o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(40, t + len);
+  g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + len);
 }
+function fire(){
+  const w = weapons[gun], st = state[gun], now = performance.now();
+  if (mine <= 0 || enemy <= 0 || now < st.next || now < st.until) return;
+  st.next = now + w.delay;
+  if (!--st.ammo){ st.until = now + w.reload; st.ammo = w.ammo; }
+  navigator.vibrate?.(gun === "Rapid" ? 40 : 100);
+  sound();
+  if (!target) say("Miss");
+  else {
+    let dmg = w.damage;
+    // Shotgun: full damage up to 2 m, fading to nothing at 5 m
+    if (gun === "Shotgun") dmg *= Math.min(1, Math.max(0, (5 - target.dist) / 3));
+    dmg = Math.round(target.head ? dmg * 2 : dmg);
+    if (dmg){ match.hit(dmg); say((target.head ? "HEADSHOT -" : "HIT -") + dmg); }
+    else say("Too far!");
+  }
+  hud();
+}
+const release = () => clearInterval(held);
+$("fire").onpointerdown = () => { release(); fire(); if (gun === "Rapid") held = setInterval(fire, 40); };
+$("fire").onpointerup = $("fire").onpointercancel = $("fire").onpointerleave = release;
+const zoom = on => ["cam", "boxes"].forEach(i => $(i).classList.toggle("zoomed", on));
+$("zoom").onclick = () => zoom(!$("cam").classList.contains("zoomed"));
 for (const name in weapons){
   const b = document.createElement("button");
   b.textContent = name;
   b.className = name === gun ? "on" : "";
   b.onclick = () => {
-    clearTimeout(timer); reloading = false; gun = name; ammo = weapons[name].ammo;
-    document.querySelectorAll("#bottom button:not(#again):not(#fire)").forEach(x => x.classList.toggle("on", x === b));
+    release(); zoom(false); gun = name;
+    $("zoom").style.display = name === "Sniper" ? "block" : "none";
+    document.querySelectorAll("#guns button").forEach(x => x.classList.toggle("on", x === b));
     hud();
   };
-  $("bottom").appendChild(b);
+  $("guns").appendChild(b);
 }
-$("fire").onclick = () => {
-  const w = weapons[gun], now = performance.now();
-  if (mine <= 0 || enemy <= 0 || reloading || now - last < w.delay) return;
-  last = now; ammo--;
-  navigator.vibrate?.(100);
-  if (target){
-    const dmg = target.head ? w.damage * 2 : w.damage;
-    match.hit(dmg);
-    say((target.head ? "HEADSHOT -" : "HIT -") + dmg);
-  } else say("Miss");
-  if (!ammo) reload(); else hud();
-};
 
 async function connect(room){
   const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
@@ -126,7 +165,7 @@ async function connect(room){
     reset: () => set(hp, {red:100, blue:100})
   };
 }
-$("again").onclick = () => { clearTimeout(timer); reloading = false; ammo = weapons[gun].ammo; match.reset(); };
+$("again").onclick = () => { for (const n in state) Object.assign(state[n], {ammo:weapons[n].ammo, next:0, until:0}); match.reset(); };
 
 // Turn body joints into a box and a head circle, in video pixels
 function person(points, w, h){
@@ -141,6 +180,17 @@ function person(points, w, h){
   return {x, y, w:Math.max(...xs) + pad - x, h:Math.max(...ys) + pad - y, nose};
 }
 
+// Rough distance in metres: real body size compared with its size on screen.
+// Assumes a typical phone camera, so treat it as an estimate.
+function distance(points, world, w, h){
+  const focal = 0.8 * Math.max(w, h);
+  const estimates = [[11,12],[11,23],[12,24]]
+    .filter(([a, b]) => points[a].visibility > 0.5 && points[b].visibility > 0.5)
+    .map(([a, b]) => focal * Math.hypot(world[a].x - world[b].x, world[a].y - world[b].y, world[a].z - world[b].z)
+      / Math.hypot((points[a].x - points[b].x) * w, (points[a].y - points[b].y) * h));
+  return estimates.length ? Math.min(...estimates) : Infinity;
+}
+
 // The crosshair is the screen centre, which is also the video centre (object-fit: cover)
 let lastFrame = -1, streak = 0;
 function loop(){
@@ -150,7 +200,14 @@ function loop(){
   lastFrame = v.currentTime;
   const vw = v.videoWidth, vh = v.videoHeight;
   let found;
-  try { found = detector.detectForVideo(v, performance.now()).landmarks.map(p => person(p, vw, vh)).filter(Boolean); }
+  try {
+    const res = detector.detectForVideo(v, performance.now());
+    found = res.landmarks.map((p, i) => {
+      const b = person(p, vw, vh);
+      if (b) b.dist = distance(p, res.worldLandmarks[i], vw, vh);
+      return b;
+    }).filter(Boolean);
+  }
   catch (e) { $("seen").textContent = "AI error: " + e.message; return; }
   // Show a box only after 4 frames in a row, so one-off flickers are ignored
   streak = found.length ? streak + 1 : 0;
@@ -160,13 +217,13 @@ function loop(){
   const k = Math.max(c.width / vw, c.height / vh);
   const ox = (c.width - vw * k) / 2, oy = (c.height - vh * k) / 2;
   g.strokeStyle = "#0f0"; g.lineWidth = 3;
-  $("seen").textContent = found.length ? "Person detected" : "No person detected";
+  $("seen").textContent = !found.length ? "No person detected" : found[0].dist < 50 ? "Target about " + Math.round(found[0].dist) + " m" : "Person detected";
   target = null;
   for (const b of found){
     g.strokeRect(ox + b.x * k, oy + b.y * k, b.w * k, b.h * k);
     const cx = vw / 2, cy = vh / 2;
     if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h)
-      target = {head: !!b.nose && Math.hypot(cx - b.nose.x, cy - b.nose.y) < b.nose.r};
+      target = {dist: b.dist, head: !!b.nose && Math.hypot(cx - b.nose.x, cy - b.nose.y) < b.nose.r};
   }
   $("cross").classList.toggle("lock", !!target);
 }
@@ -175,6 +232,9 @@ $("go").onclick = async () => {
   const room = $("room").value.trim().replace(/[^a-z0-9]/gi, "");
   if (!room){ $("status").textContent = "Enter a room code"; return; }
   $("go").disabled = true;
+  // Full screen and sideways; both must be requested directly from the tap
+  document.documentElement.requestFullscreen?.().then(() => screen.orientation.lock("landscape")).catch(() => {});
+  sound.a ||= new AudioContext();
   $("status").textContent = "Loading camera and AI...";
   try {
     const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}, height:{ideal:720}}});
@@ -190,6 +250,7 @@ $("go").onclick = async () => {
     match = await connect(room);
     await match.reset();
     $("start").style.display = "none";
+    document.body.classList.add("playing");
     hud(); loop();
   } catch (e) {
     $("status").textContent = "Could not start: " + e.message;
