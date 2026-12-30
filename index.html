@@ -63,7 +63,7 @@ input{font-size:20px;padding:9px;width:240px;text-align:center;background:#fff1;
 <button id="again">Play again</button>
 <div id="rotate">TURN YOUR PHONE SIDEWAYS<p>If it does not turn, switch on Auto-rotate.</p><button id="anyway">Play upright instead</button></div>
 <div id="start">
-  <h1><em>FOAM</em> STRIKE <small>v11</small></h1>
+  <h1><em>FOAM</em> STRIKE <small>v12</small></h1>
   <p>1v1. Play in a safe open area, away from roads and stairs.</p>
   <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
   <button id="go">Start</button>
@@ -83,7 +83,7 @@ const weapons = {
 // Each gun keeps its own ammo and timers, so switching guns cannot skip a reload
 const state = {};
 for (const n in weapons) state[n] = {ammo:weapons[n].ammo, next:0, until:0};
-let gun = "Pistol", enemy = 100, mine = 100, me = "red", swapUntil = 0, match, target = null, detector, held;
+let gun = "Pistol", enemy = 100, mine = 100, me = "red", swapUntil = 0, match, target = null, detector, verifier, held;
 
 function hud(){
   const st = state[gun], now = performance.now(), wait = Math.max(st.until, st.next, swapUntil) - now;
@@ -234,39 +234,60 @@ function distance(points, world, w, h){
   return estimates.length ? Math.min(...estimates) : Infinity;
 }
 
-// The crosshair is the screen centre, which is also the video centre (object-fit: cover)
-let lastFrame = -1, streak = 0;
-function loop(){
-  requestAnimationFrame(loop);
-  const v = $("cam");
-  if (v.readyState < 2 || v.currentTime === lastFrame) return;
+// How much of box a is covered by a detector box b
+function covered(a, b){
+  const w = Math.min(a.x + a.w, b.originX + b.width) - Math.max(a.x, b.originX);
+  const h = Math.min(a.y + a.h, b.originY + b.height) - Math.max(a.y, b.originY);
+  return Math.max(0, w) * Math.max(0, h) / (a.w * a.h);
+}
+
+// The AI updates "goal" once per camera frame; the box on screen glides towards it at screen speed
+let lastFrame = -1, frames = 0, verified = -1e9, seenAt = -1e9, goal = null, shown = null, lastDraw = 0;
+function detect(v, now){
   lastFrame = v.currentTime;
   const vw = v.videoWidth, vh = v.videoHeight;
-  let found;
-  try {
-    const res = detector.detectForVideo(v, performance.now());
-    found = res.landmarks.map((p, i) => {
-      const b = person(p, vw, vh);
-      if (b) b.dist = distance(p, res.worldLandmarks[i], vw, vh);
-      return b;
-    }).filter(Boolean);
+  const res = detector.detectForVideo(v, now);
+  const pose = res.landmarks[0], b = pose && person(pose, vw, vh);
+  if (!b) return;
+  // Second AI must also see a person there; this rejects sandals, fingers and furniture
+  if (frames++ % 5 === 0 || now - verified > 1200){
+    if (verifier.detectForVideo(v, now).detections.some(d => covered(b, d.boundingBox) > 0.4)) verified = now;
   }
-  catch (e) { $("seen").textContent = "AI error: " + e.message; return; }
-  // Show a box only after 4 frames in a row, so one-off flickers are ignored
-  streak = found.length ? streak + 1 : 0;
-  if (streak < 3) found = [];
-  const c = $("boxes"), g = c.getContext("2d");
-  c.width = innerWidth; c.height = innerHeight;
-  const k = Math.max(c.width / vw, c.height / vh);
-  const ox = (c.width - vw * k) / 2, oy = (c.height - vh * k) / 2;
-  g.strokeStyle = "#ff2d55"; g.lineWidth = 2 / zoomLevel;
-  $("seen").textContent = !found.length ? "No person detected" : found[0].dist < 50 ? "Target about " + Math.round(found[0].dist) + " m" : "Person detected";
+  if (now - verified > 1200) return;
+  b.dist = distance(pose, res.worldLandmarks[0], vw, vh);
+  goal = b; seenAt = now;
+}
+const mix = (a, b, t) => a + (b - a) * t;
+function loop(){
+  requestAnimationFrame(loop);
+  const v = $("cam"), now = performance.now();
+  if (v.readyState < 2) return;
+  if (v.currentTime !== lastFrame){
+    try { detect(v, now); }
+    catch (e) { $("seen").textContent = "AI error: " + e.message; return; }
+  }
+  const t = 1 - Math.exp(-(now - lastDraw) / 70); lastDraw = now;
+  // Hold the box briefly if the AI loses the player for a moment
+  if (now - seenAt > 350){ goal = shown = null; }
+  else if (!shown) shown = {...goal};
+  else {
+    for (const key of ["x", "y", "w", "h"]) shown[key] = mix(shown[key], goal[key], t);
+    shown.dist = isFinite(shown.dist) && isFinite(goal.dist) ? mix(shown.dist, goal.dist, t / 2) : goal.dist;
+    shown.nose = goal.nose && shown.nose ? {x:mix(shown.nose.x, goal.nose.x, t), y:mix(shown.nose.y, goal.nose.y, t), r:mix(shown.nose.r, goal.nose.r, t)} : goal.nose;
+  }
+  const vw = v.videoWidth, vh = v.videoHeight, c = $("boxes"), g = c.getContext("2d");
+  if (c.width !== innerWidth || c.height !== innerHeight){ c.width = innerWidth; c.height = innerHeight; }
+  g.clearRect(0, 0, c.width, c.height);
   target = null;
-  for (const b of found){
-    g.strokeRect(ox + b.x * k, oy + b.y * k, b.w * k, b.h * k);
-    const cx = vw / 2, cy = vh / 2;
-    if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h)
-      target = {dist: b.dist, head: !!b.nose && Math.hypot(cx - b.nose.x, cy - b.nose.y) < b.nose.r};
+  $("seen").textContent = !shown ? "No person detected" : shown.dist < 50 ? "Target about " + Math.round(shown.dist) + " m" : "Person detected";
+  if (shown){
+    const k = Math.max(c.width / vw, c.height / vh);
+    const ox = (c.width - vw * k) / 2, oy = (c.height - vh * k) / 2;
+    g.strokeStyle = "#ff2d55"; g.lineWidth = 2 / zoomLevel;
+    g.strokeRect(ox + shown.x * k, oy + shown.y * k, shown.w * k, shown.h * k);
+    const cx = vw / 2, cy = vh / 2, n = shown.nose;
+    if (cx >= shown.x && cx <= shown.x + shown.w && cy >= shown.y && cy <= shown.y + shown.h)
+      target = {dist: shown.dist, head: !!n && Math.hypot(cx - n.x, cy - n.y) < n.r};
   }
   $("cross").classList.toggle("lock", !!target);
 }
@@ -283,13 +304,18 @@ $("go").onclick = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}, height:{ideal:720}}});
     $("cam").srcObject = stream;
     await $("cam").play();
-    const {FilesetResolver, PoseLandmarker} = await import(CDN + "/vision_bundle.mjs");
+    const {FilesetResolver, PoseLandmarker, ObjectDetector} = await import(CDN + "/vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(CDN + "/wasm");
     const make = delegate => PoseLandmarker.createFromOptions(files, {
       baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:"VIDEO", numPoses:1,
       minPoseDetectionConfidence:0.55, minPosePresenceConfidence:0.55, minTrackingConfidence:0.5
     });
     detector = await make("GPU").catch(() => make("CPU"));
+    const check = delegate => ObjectDetector.createFromOptions(files, {
+      baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite", delegate},
+      runningMode:"VIDEO", categoryAllowlist:["person"], scoreThreshold:0.4
+    });
+    verifier = await check("GPU").catch(() => check("CPU"));
     match = await connect(room);
     await match.reset();
     $("start").style.display = "none";
