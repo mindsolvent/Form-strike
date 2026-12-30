@@ -36,7 +36,7 @@ input{font-size:20px;padding:12px;border-radius:10px;border:0;text-align:center}
 <div class="bar" id="top"><span id="hp"></span><span id="ammo"></span></div>
 <div class="bar" id="bottom"><button id="again">Play again</button><button id="fire">FIRE</button></div>
 <div id="start">
-  <h1>Foam Strike v6</h1>
+  <h1>Foam Strike v7</h1>
   <p>1v1. Play in a safe open area, away from roads and stairs.</p>
   <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
   <button id="go">Start</button>
@@ -131,7 +131,8 @@ $("again").onclick = () => { clearTimeout(timer); reloading = false; ammo = weap
 // Turn body joints into a box and a head circle, in video pixels
 function person(points, w, h){
   const seen = points.filter(p => p.visibility > 0.5);
-  if (seen.length < 4) return null;
+  // Both shoulders must be clearly visible, which rejects most false detections
+  if (seen.length < 6 || points[11].visibility < 0.7 || points[12].visibility < 0.7) return null;
   const xs = seen.map(p => p.x * w), ys = seen.map(p => p.y * h);
   const shoulders = Math.hypot((points[11].x - points[12].x) * w, (points[11].y - points[12].y) * h);
   const pad = shoulders * 0.25;
@@ -141,7 +142,7 @@ function person(points, w, h){
 }
 
 // The crosshair is the screen centre, which is also the video centre (object-fit: cover)
-let lastFrame = -1;
+let lastFrame = -1, streak = 0;
 function loop(){
   requestAnimationFrame(loop);
   const v = $("cam");
@@ -151,6 +152,9 @@ function loop(){
   let found;
   try { found = detector.detectForVideo(v, performance.now()).landmarks.map(p => person(p, vw, vh)).filter(Boolean); }
   catch (e) { $("seen").textContent = "AI error: " + e.message; return; }
+  // Show a box only after 4 frames in a row, so one-off flickers are ignored
+  streak = found.length ? streak + 1 : 0;
+  if (streak < 4) found = [];
   const c = $("boxes"), g = c.getContext("2d");
   c.width = innerWidth; c.height = innerHeight;
   const k = Math.max(c.width / vw, c.height / vh);
@@ -179,8 +183,8 @@ $("go").onclick = async () => {
     const {FilesetResolver, PoseLandmarker} = await import(CDN + "/vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(CDN + "/wasm");
     const make = delegate => PoseLandmarker.createFromOptions(files, {
-      baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:"VIDEO", numPoses:2,
-      minPoseDetectionConfidence:0.4, minPosePresenceConfidence:0.4, minTrackingConfidence:0.4
+      baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:"VIDEO", numPoses:1,
+      minPoseDetectionConfidence:0.65, minPosePresenceConfidence:0.65, minTrackingConfidence:0.6
     });
     detector = await make("GPU").catch(() => make("CPU"));
     match = await connect(room);
