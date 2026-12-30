@@ -8,11 +8,11 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:Rajdhani,system-ui,sans-serif;font-weight:700;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 :root{--o:#ff6a00;--c:#38e8ff;--l:max(14px,env(safe-area-inset-left));--r:max(14px,env(safe-area-inset-right));--b:max(10px,env(safe-area-inset-bottom))}
-body{background:#0b0e14;color:#fff;overflow:hidden;position:fixed;inset:0;touch-action:none}
+body{background:#0b0e14;color:#fff;overflow:hidden;position:fixed;top:0;left:0;width:100vw;height:var(--h,100dvh);transform:translateZ(0);touch-action:none}
 video,#boxes{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 #firezone,#pinch{position:fixed;top:0;bottom:0;width:50%;touch-action:none}
-#firezone{left:0}#pinch{right:0}
-#firezone span{position:absolute;left:var(--l);top:50%;font-size:13px;letter-spacing:3px;opacity:.55;text-shadow:0 1px 4px #000}
+#firezone{right:0}#pinch{left:0}
+#firezone span{position:absolute;right:var(--r);top:50%;font-size:13px;letter-spacing:3px;opacity:.55;text-shadow:0 1px 4px #000}
 #cross{position:fixed;left:50%;top:50%;width:34px;height:34px;margin:-17px;pointer-events:none;
  background:linear-gradient(#fff,#fff) top/2px 10px,linear-gradient(#fff,#fff) bottom/2px 10px,linear-gradient(#fff,#fff) left/10px 2px,linear-gradient(#fff,#fff) right/10px 2px,radial-gradient(#fff 2px,#0000 3px);background-repeat:no-repeat;filter:drop-shadow(0 0 2px #000)}
 #cross.lock{filter:drop-shadow(0 0 1px #f00) drop-shadow(0 0 4px #f00)}
@@ -24,9 +24,9 @@ video,#boxes{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;poin
 .hp div{height:10px;margin-top:3px;background:#fff2;transform:skewX(-24deg);position:relative;overflow:hidden}
 .hp i{display:block;height:100%;width:100%;transition:width .25s}
 .hp div::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,#0000 0 calc(20% - 3px),#000c calc(20% - 3px) 20%)}
-#mine{left:var(--l);bottom:var(--b);border-left:3px solid var(--c)}#mine i{background:linear-gradient(90deg,var(--c),#d8fbff)}
+#mine{right:var(--r);bottom:var(--b);border-right:3px solid var(--c);text-align:right}#mine i{background:linear-gradient(90deg,var(--c),#d8fbff)}
 #theirs{left:50%;top:8px;transform:translateX(-50%);text-align:center;border-bottom:2px solid #ff2d55;background:#0008}#theirs i{background:linear-gradient(90deg,#ff2d55,#ff8a5c);margin:0 auto}
-#weapon{position:fixed;right:var(--r);bottom:var(--b);display:flex;flex-direction:column;align-items:flex-end;gap:5px;z-index:2}
+#weapon{position:fixed;left:var(--l);bottom:var(--b);display:flex;flex-direction:column;align-items:flex-start;gap:5px;z-index:2}
 #ammo{font-size:clamp(28px,9vmin,42px);line-height:1;text-shadow:0 0 8px #000;pointer-events:none}
 #reload{width:150px;height:4px;background:#fff2}#reload i{display:block;height:100%;width:0;background:var(--o)}
 #guns{display:flex;gap:4px}
@@ -63,7 +63,7 @@ input{font-size:20px;padding:9px;width:240px;text-align:center;background:#fff1;
 <button id="again">Play again</button>
 <div id="rotate">TURN YOUR PHONE SIDEWAYS<p>If it does not turn, switch on Auto-rotate.</p><button id="anyway">Play upright instead</button></div>
 <div id="start">
-  <h1><em>FOAM</em> STRIKE <small>v10</small></h1>
+  <h1><em>FOAM</em> STRIKE <small>v11</small></h1>
   <p>1v1. Play in a safe open area, away from roads and stairs.</p>
   <input id="room" placeholder="Room code (e.g. 1234)" maxlength="8" inputmode="numeric">
   <button id="go">Start</button>
@@ -77,20 +77,20 @@ const MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/p
 const weapons = {
   Pistol:  {ammo:8,  damage:15, delay:700,  reload:2000},
   Rapid:   {ammo:30, damage:5,  delay:130,  reload:3000},
-  Sniper:  {ammo:3,  damage:60, delay:2500, reload:15000},
+  Sniper:  {ammo:1,  damage:60, delay:0,    reload:15000},
   Shotgun: {ammo:5,  damage:45, delay:1300, reload:4000}
 };
 // Each gun keeps its own ammo and timers, so switching guns cannot skip a reload
 const state = {};
 for (const n in weapons) state[n] = {ammo:weapons[n].ammo, next:0, until:0};
-let gun = "Pistol", enemy = 100, mine = 100, me = "red", match, target = null, detector, held;
+let gun = "Pistol", enemy = 100, mine = 100, me = "red", swapUntil = 0, match, target = null, detector, held;
 
 function hud(){
-  const st = state[gun], now = performance.now(), wait = Math.max(st.until, st.next) - now;
+  const st = state[gun], now = performance.now(), wait = Math.max(st.until, st.next, swapUntil) - now;
   $("mine").querySelector("span").textContent = "YOU (" + me.toUpperCase() + ")";
   $("mine").querySelector("i").style.width = mine + "%";
   $("theirs").querySelector("i").style.width = enemy + "%";
-  $("ammo").textContent = now < st.until ? "Reloading " + Math.ceil((st.until - now) / 1000) + "s" : st.ammo + " / " + weapons[gun].ammo;
+  $("ammo").textContent = now < swapUntil ? "Swapping " + Math.ceil((swapUntil - now) / 1000) + "s" : now < st.until ? "Reloading " + Math.ceil((st.until - now) / 1000) + "s" : st.ammo + " / " + weapons[gun].ammo;
   $("cross").classList.toggle("wait", wait > 0);
   $("reload").firstChild.style.width = now < st.until ? 100 - (st.until - now) / weapons[gun].reload * 100 + "%" : "0";
 }
@@ -111,7 +111,7 @@ function sound(){
 }
 function fire(){
   const w = weapons[gun], st = state[gun], now = performance.now();
-  if (mine <= 0 || enemy <= 0 || now < st.next || now < st.until) return;
+  if (mine <= 0 || enemy <= 0 || now < st.next || now < st.until || now < swapUntil) return;
   st.next = now + w.delay;
   if (!--st.ammo){ st.until = now + w.reload; st.ammo = w.ammo; }
   navigator.vibrate?.(gun === "Rapid" ? 40 : 100);
@@ -139,7 +139,7 @@ let zoomLevel = 1, startGap = 0, startZoom = 1;
 const fingers = new Map();
 const gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 function setZoom(z){
-  zoomLevel = Math.min(4, Math.max(1, z));
+  zoomLevel = gun === "Sniper" ? Math.min(4, Math.max(1, z)) : 1;
   ["cam", "boxes"].forEach(i => $(i).style.transform = "scale(" + zoomLevel + ")");
   $("zoomtext").textContent = zoomLevel > 1.05 ? zoomLevel.toFixed(1) + "x" : "";
 }
@@ -154,6 +154,10 @@ $("pinch").onpointermove = e => {
   if (fingers.size === 2 && startGap) setZoom(startZoom * gap() / startGap);
 };
 $("pinch").onpointerup = $("pinch").onpointercancel = e => fingers.delete(e.pointerId);
+const fit = () => document.body.style.setProperty("--h", innerHeight + "px");
+const refit = () => [0, 300, 1000].forEach(t => setTimeout(fit, t));
+addEventListener("resize", refit); addEventListener("orientationchange", refit);
+document.addEventListener("fullscreenchange", refit); refit();
 $("anyway").onclick = () => document.body.classList.add("portraitok");
 document.addEventListener("contextmenu", e => e.preventDefault());
 
@@ -162,7 +166,9 @@ for (const name in weapons){
   b.textContent = name;
   b.className = name === gun ? "on" : "";
   b.onclick = () => {
-    release(); gun = name;
+    if (name === gun) return;
+    release(); gun = name; swapUntil = performance.now() + 5000;
+    fingers.clear(); setZoom(1);
     document.querySelectorAll("#guns button").forEach(x => x.classList.toggle("on", x === b));
     hud();
   };
@@ -202,7 +208,7 @@ async function connect(room){
     reset: () => set(hp, {red:100, blue:100})
   };
 }
-$("again").onclick = () => { for (const n in state) Object.assign(state[n], {ammo:weapons[n].ammo, next:0, until:0}); match.reset(); };
+$("again").onclick = () => { for (const n in state) Object.assign(state[n], {ammo:weapons[n].ammo, next:0, until:0}); swapUntil = 0; match.reset(); };
 
 // Turn body joints into a box and a head circle, in video pixels
 function person(points, w, h){
@@ -270,7 +276,7 @@ $("go").onclick = async () => {
   if (!room){ $("status").textContent = "Enter a room code"; return; }
   $("go").disabled = true;
   // Full screen and sideways; both must be requested directly from the tap
-  document.documentElement.requestFullscreen?.().then(() => screen.orientation.lock("landscape")).catch(() => {});
+  document.documentElement.requestFullscreen?.({navigationUI:"hide"}).then(() => screen.orientation.lock("landscape")).catch(() => {});
   sound.a ||= new AudioContext();
   $("status").textContent = "Loading camera and AI...";
   try {
